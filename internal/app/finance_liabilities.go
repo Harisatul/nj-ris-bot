@@ -41,9 +41,11 @@ func splitInstallments(total int64, tenor int) []int64 {
 }
 
 func (a *App) financeAccountGet(w http.ResponseWriter, r *http.Request) {
-	q := `SELECT a.id::text AS id,a.name,a.kind,a.classification,a.opening_balance_idr,a.credit_limit_idr,
- (a.opening_balance_idr + coalesce((SELECT sum(CASE WHEN a.classification='asset' AND t.to_account_id=a.id THEN t.amount_idr WHEN a.classification='asset' AND t.from_account_id=a.id THEN -t.amount_idr WHEN a.classification='liability' AND t.to_account_id=a.id AND t.type IN ('liability_purchase','liability_fee') THEN t.amount_idr WHEN a.classification='liability' AND t.to_account_id=a.id AND t.type='debt_repayment' THEN -t.amount_idr ELSE 0 END) FROM mimo.finance_transactions t WHERE t.owner_id=$1 AND t.status='posted' AND (t.to_account_id=a.id OR t.from_account_id=a.id)),0)) AS balance_idr,
- CASE WHEN a.classification='liability' AND a.credit_limit_idr IS NOT NULL THEN a.credit_limit_idr - (a.opening_balance_idr + coalesce((SELECT sum(CASE WHEN t.to_account_id=a.id AND t.type IN ('liability_purchase','liability_fee') THEN t.amount_idr WHEN t.to_account_id=a.id AND t.type='debt_repayment' THEN -t.amount_idr ELSE 0 END) FROM mimo.finance_transactions t WHERE t.owner_id=$1 AND t.status='posted' AND (t.to_account_id=a.id OR t.from_account_id=a.id)),0)) END AS available_credit_idr
+	q := `SELECT a.id::text AS id,a.name,a.kind,a.classification,a.opening_balance_idr,a.credit_limit_idr,a.opening_timestamp,
+ (a.opening_balance_idr + coalesce((SELECT sum(CASE WHEN a.classification='asset' AND t.to_account_id=a.id THEN t.amount_idr WHEN a.classification='asset' AND t.from_account_id=a.id THEN -t.amount_idr WHEN a.classification='liability' AND t.to_account_id=a.id AND t.type IN ('liability_purchase','liability_fee') THEN t.amount_idr WHEN a.classification='liability' AND t.to_account_id=a.id AND t.type='debt_repayment' THEN -t.amount_idr ELSE 0 END) FROM mimo.finance_transactions t WHERE t.owner_id=$1 AND t.status='posted' AND (t.to_account_id=a.id OR t.from_account_id=a.id)
+ AND (a.opening_timestamp IS NULL OR t.occurred_at > a.opening_timestamp)),0)) AS balance_idr,
+ CASE WHEN a.classification='liability' AND a.credit_limit_idr IS NOT NULL THEN a.credit_limit_idr - (a.opening_balance_idr + coalesce((SELECT sum(CASE WHEN t.to_account_id=a.id AND t.type IN ('liability_purchase','liability_fee') THEN t.amount_idr WHEN t.to_account_id=a.id AND t.type='debt_repayment' THEN -t.amount_idr ELSE 0 END) FROM mimo.finance_transactions t WHERE t.owner_id=$1 AND t.status='posted' AND (t.to_account_id=a.id OR t.from_account_id=a.id)
+ AND (a.opening_timestamp IS NULL OR t.occurred_at > a.opening_timestamp)),0)) END AS available_credit_idr
  FROM mimo.finance_accounts a WHERE a.owner_id=$1 AND a.id=$2::uuid AND a.archived_at IS NULL`
 	out, err := one(r.Context(), a.DB, q, a.owner(r.Context()), id(r))
 	if isNotFound(err) {

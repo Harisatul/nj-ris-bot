@@ -44,7 +44,7 @@ func TestLifeTimelinePostgresIntegration(t *testing.T) {
 	if _, err = db.Exec(ctx, `DROP SCHEMA IF EXISTS mimo CASCADE`); err != nil {
 		t.Fatal(err)
 	}
-	for i := 1; i <= 8; i++ {
+	for i := 1; i <= 9; i++ {
 		body, e := os.ReadFile(filepath.Join("..", "..", "db", "migrations", migrationName(i)))
 		if e != nil {
 			t.Fatal(e)

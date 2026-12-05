@@ -77,8 +77,12 @@ func TestBackfillIntegration(t *testing.T) {
 	if result.JobsConsidered != 0 {
 		t.Fatalf("unchanged candidates=%d", result.JobsConsidered)
 	}
-	if _, err = conn.Exec(ctx, `DELETE FROM mimo.semantic_embeddings WHERE chunk_id=(SELECT source_id FROM mimo.search_chunks WHERE owner_id='backfill-owner' AND source_type='memory')`); err != nil {
+	tag, err := conn.Exec(ctx, `DELETE FROM mimo.semantic_embeddings WHERE chunk_id=(SELECT id FROM mimo.search_chunks WHERE owner_id='backfill-owner' AND source_type='memory')`)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("deleted embeddings=%d want=1", tag.RowsAffected())
 	}
 	result, err = run(ctx, singlePool(t, ctx, databaseURL), "backfill-owner", "embeddinggemma-2:440m", true, false)
 	if err != nil {

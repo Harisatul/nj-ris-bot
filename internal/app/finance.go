@@ -61,11 +61,12 @@ const transactionSelect = `SELECT id::text AS id,type,amount_idr,from_account_id
 
 func (a *App) financeAccountCreate(w http.ResponseWriter, r *http.Request) {
 	var d struct {
-		Name              string `json:"name"`
-		Kind              string `json:"kind"`
-		OpeningBalanceIDR int64  `json:"opening_balance_idr"`
-		Classification    string `json:"classification"`
-		CreditLimitIDR    *int64 `json:"credit_limit_idr,omitempty"`
+		Name              string     `json:"name"`
+		Kind              string     `json:"kind"`
+		OpeningBalanceIDR int64      `json:"opening_balance_idr"`
+		OpeningTimestamp  *time.Time `json:"opening_timestamp,omitempty"`
+		Classification    string     `json:"classification"`
+		CreditLimitIDR    *int64     `json:"credit_limit_idr,omitempty"`
 	}
 	if !decode(w, r, &d) {
 		return
@@ -96,12 +97,12 @@ func (a *App) financeAccountCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var rid string
-	err := a.DB.QueryRow(r.Context(), `INSERT INTO mimo.finance_accounts(owner_id,name,kind,classification,opening_balance_idr,credit_limit_idr) VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text`, a.owner(r.Context()), strings.TrimSpace(d.Name), d.Kind, d.Classification, d.OpeningBalanceIDR, d.CreditLimitIDR).Scan(&rid)
+	err := a.DB.QueryRow(r.Context(), `INSERT INTO mimo.finance_accounts(owner_id,name,kind,classification,opening_balance_idr,credit_limit_idr,opening_timestamp) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id::text`, a.owner(r.Context()), strings.TrimSpace(d.Name), d.Kind, d.Classification, d.OpeningBalanceIDR, d.CreditLimitIDR, d.OpeningTimestamp).Scan(&rid)
 	if err != nil {
 		jsonErr(w, 409, "account name already exists or invalid")
 		return
 	}
-	out, err := one(r.Context(), a.DB, `SELECT id::text AS id,name,kind,classification,opening_balance_idr,credit_limit_idr FROM mimo.finance_accounts WHERE owner_id=$1 AND id=$2::uuid`, a.owner(r.Context()), rid)
+	out, err := one(r.Context(), a.DB, `SELECT id::text AS id,name,kind,classification,opening_balance_idr,credit_limit_idr,opening_timestamp FROM mimo.finance_accounts WHERE owner_id=$1 AND id=$2::uuid`, a.owner(r.Context()), rid)
 	if err != nil {
 		internalErr(w, err)
 		return
@@ -109,7 +110,7 @@ func (a *App) financeAccountCreate(w http.ResponseWriter, r *http.Request) {
 	jsonCreated(w, out)
 }
 func (a *App) financeAccounts(w http.ResponseWriter, r *http.Request) {
-	q := `SELECT a.id::text AS id,a.name,a.kind,a.classification,a.opening_balance_idr,a.credit_limit_idr,
+	q := `SELECT a.id::text AS id,a.name,a.kind,a.classification,a.opening_balance_idr,a.credit_limit_idr,a.opening_timestamp,
  (a.opening_balance_idr + coalesce((SELECT sum(CASE
  WHEN a.classification='asset' AND t.to_account_id=a.id THEN t.amount_idr
  WHEN a.classification='asset' AND t.from_account_id=a.id THEN -t.amount_idr
@@ -117,8 +118,10 @@ func (a *App) financeAccounts(w http.ResponseWriter, r *http.Request) {
  WHEN a.classification='liability' AND t.to_account_id=a.id AND t.type='debt_repayment' THEN -t.amount_idr
  ELSE 0 END)
  FROM mimo.finance_transactions t WHERE t.owner_id=$1 AND t.status='posted'
- AND (t.to_account_id=a.id OR t.from_account_id=a.id)),0)) AS balance_idr,
- CASE WHEN a.classification='liability' AND a.credit_limit_idr IS NOT NULL THEN a.credit_limit_idr - (a.opening_balance_idr + coalesce((SELECT sum(CASE WHEN t.to_account_id=a.id AND t.type IN ('liability_purchase','liability_fee') THEN t.amount_idr WHEN t.to_account_id=a.id AND t.type='debt_repayment' THEN -t.amount_idr ELSE 0 END) FROM mimo.finance_transactions t WHERE t.owner_id=$1 AND t.status='posted' AND (t.to_account_id=a.id OR t.from_account_id=a.id)),0)) END AS available_credit_idr
+ AND (t.to_account_id=a.id OR t.from_account_id=a.id)
+ AND (a.opening_timestamp IS NULL OR t.occurred_at > a.opening_timestamp)),0)) AS balance_idr,
+ CASE WHEN a.classification='liability' AND a.credit_limit_idr IS NOT NULL THEN a.credit_limit_idr - (a.opening_balance_idr + coalesce((SELECT sum(CASE WHEN t.to_account_id=a.id AND t.type IN ('liability_purchase','liability_fee') THEN t.amount_idr WHEN t.to_account_id=a.id AND t.type='debt_repayment' THEN -t.amount_idr ELSE 0 END) FROM mimo.finance_transactions t WHERE t.owner_id=$1 AND t.status='posted' AND (t.to_account_id=a.id OR t.from_account_id=a.id)
+ AND (a.opening_timestamp IS NULL OR t.occurred_at > a.opening_timestamp)),0)) END AS available_credit_idr
  FROM mimo.finance_accounts a WHERE a.owner_id=$1 AND a.archived_at IS NULL ORDER BY a.name`
 	data, err := many(r.Context(), a.DB, q, a.owner(r.Context()))
 	if err != nil {
@@ -524,6 +527,7 @@ func (a *App) financeSummary(w http.ResponseWriter, r *http.Request) {
 	accounts, err := many(r.Context(), a.DB, `SELECT a.id::text AS account_id,a.name,a.classification,
  (a.opening_balance_idr + coalesce(sum(CASE WHEN a.classification='asset' AND t.to_account_id=a.id THEN t.amount_idr WHEN a.classification='asset' AND t.from_account_id=a.id THEN -t.amount_idr WHEN a.classification='liability' AND t.to_account_id=a.id AND t.type IN ('liability_purchase','liability_fee') THEN t.amount_idr WHEN a.classification='liability' AND t.to_account_id=a.id AND t.type='debt_repayment' THEN -t.amount_idr ELSE 0 END),0)) AS balance_idr
  FROM mimo.finance_accounts a LEFT JOIN mimo.finance_transactions t ON t.owner_id=a.owner_id AND t.status='posted' AND (t.to_account_id=a.id OR t.from_account_id=a.id)
+ AND (a.opening_timestamp IS NULL OR t.occurred_at > a.opening_timestamp)
  WHERE a.owner_id=$1 AND a.archived_at IS NULL GROUP BY a.id ORDER BY a.classification,a.name`, a.owner(r.Context()))
 	if err != nil {
 		internalErr(w, err)
@@ -535,7 +539,8 @@ func (a *App) financeSummary(w http.ResponseWriter, r *http.Request) {
 		Assets      int64 `json:"assets"`
 		Liabilities int64 `json:"liabilities"`
 	}
-	err = a.DB.QueryRow(r.Context(), `SELECT coalesce(sum(balance_idr) FILTER (WHERE classification='asset'),0),coalesce(sum(balance_idr) FILTER (WHERE classification='liability'),0) FROM (SELECT a.classification,a.opening_balance_idr+coalesce(sum(CASE WHEN a.classification='asset' AND t.to_account_id=a.id THEN t.amount_idr WHEN a.classification='asset' AND t.from_account_id=a.id THEN -t.amount_idr WHEN a.classification='liability' AND t.to_account_id=a.id AND t.type IN ('liability_purchase','liability_fee') THEN t.amount_idr WHEN a.classification='liability' AND t.to_account_id=a.id AND t.type='debt_repayment' THEN -t.amount_idr ELSE 0 END),0) AS balance_idr FROM mimo.finance_accounts a LEFT JOIN mimo.finance_transactions t ON t.owner_id=a.owner_id AND t.status='posted' AND (t.to_account_id=a.id OR t.from_account_id=a.id) WHERE a.owner_id=$1 AND a.archived_at IS NULL GROUP BY a.id) x`, a.owner(r.Context())).Scan(&aggregate.Assets, &aggregate.Liabilities)
+	err = a.DB.QueryRow(r.Context(), `SELECT coalesce(sum(balance_idr) FILTER (WHERE classification='asset'),0),coalesce(sum(balance_idr) FILTER (WHERE classification='liability'),0) FROM (SELECT a.classification,a.opening_balance_idr+coalesce(sum(CASE WHEN a.classification='asset' AND t.to_account_id=a.id THEN t.amount_idr WHEN a.classification='asset' AND t.from_account_id=a.id THEN -t.amount_idr WHEN a.classification='liability' AND t.to_account_id=a.id AND t.type IN ('liability_purchase','liability_fee') THEN t.amount_idr WHEN a.classification='liability' AND t.to_account_id=a.id AND t.type='debt_repayment' THEN -t.amount_idr ELSE 0 END),0) AS balance_idr FROM mimo.finance_accounts a LEFT JOIN mimo.finance_transactions t ON t.owner_id=a.owner_id AND t.status='posted' AND (t.to_account_id=a.id OR t.from_account_id=a.id)
+ AND (a.opening_timestamp IS NULL OR t.occurred_at > a.opening_timestamp) WHERE a.owner_id=$1 AND a.archived_at IS NULL GROUP BY a.id) x`, a.owner(r.Context())).Scan(&aggregate.Assets, &aggregate.Liabilities)
 	if err != nil {
 		internalErr(w, err)
 		return

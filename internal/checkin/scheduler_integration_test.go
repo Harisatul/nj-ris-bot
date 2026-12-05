@@ -46,7 +46,7 @@ func TestSchedulerPostgresIntegration(t *testing.T) {
 	if _, err = db.Exec(ctx, `DROP SCHEMA IF EXISTS mimo CASCADE`); err != nil {
 		t.Fatal(err)
 	}
-	for i := 1; i <= 8; i++ {
+	for i := 1; i <= 9; i++ {
 		body, e := os.ReadFile(filepath.Join("..", "..", "db", "migrations", migrationName(i)))
 		if e != nil {
 			t.Fatal(e)
@@ -385,7 +385,7 @@ func TestSchedulerPostgresIntegration(t *testing.T) {
 }
 
 func migrationName(i int) string {
-	return map[int]string{1: "001_init.sql", 2: "002_finance_liabilities.sql", 3: "003_embedding.sql", 4: "004_multiuser_knowledge_moments.sql", 5: "005_personal_owner_binding.sql", 6: "006_life_timeline_habits.sql", 7: "007_adaptive_checkin_scheduler.sql", 8: "008_checkin_delivery_bindings.sql"}[i]
+	return map[int]string{1: "001_init.sql", 2: "002_finance_liabilities.sql", 3: "003_embedding.sql", 4: "004_multiuser_knowledge_moments.sql", 5: "005_personal_owner_binding.sql", 6: "006_life_timeline_habits.sql", 7: "007_adaptive_checkin_scheduler.sql", 8: "008_checkin_delivery_bindings.sql", 9: "009_finance_opening_timestamp.sql"}[i]
 }
 func seedScheduler(t *testing.T, ctx context.Context, db *pgxpool.Pool) {
 	t.Helper()
